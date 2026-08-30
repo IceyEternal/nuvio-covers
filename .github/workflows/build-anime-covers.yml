@@ -1,0 +1,72 @@
+name: Build anime covers
+
+on:
+  push:
+    branches:
+      - nuvio-covers-upload
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: nuvio-covers-upload
+
+      - name: Download source images
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp-covers anime
+          curl -L --fail --retry 3 -A "Mozilla/5.0" "https://static.tvtropes.org/pmwiki/pub/images/egghead_arc_2.png" -o .tmp-covers/one-piece.png
+          curl -L --fail --retry 3 -A "Mozilla/5.0" "https://www.bostah.com/uploads/591ee8389b49f82849c41602433dc47be4a9a9cd9d89d0ff0142c13b129c98f9.jpeg" -o .tmp-covers/daemons.jpeg
+          curl -L --fail --retry 3 -A "Mozilla/5.0" "https://ah9szoaj9w.ecn.cdn.ofs.kr/images/tvee-admin/content/CS_20211223234527.jpg" -o .tmp-covers/aot.jpg
+          curl -L --fail --retry 3 -A "Mozilla/5.0" "https://i.pinimg.com/736x/53/e9/d9/53e9d9d5ce5d4a013f51a3e87705ef5b.jpg" -o .tmp-covers/generos.jpg
+
+      - name: Make Nuvio 16x9 covers
+        shell: bash
+        run: |
+          python -m pip install --quiet pillow
+          python - <<'PY'
+          from PIL import Image, ImageOps, ImageFilter, ImageEnhance, ImageDraw
+          from pathlib import Path
+
+          sources = [
+              (Path('.tmp-covers/one-piece.png'), Path('anime/a-sair-agora.jpg')),
+              (Path('.tmp-covers/daemons.jpeg'), Path('anime/esta-temporada.jpg')),
+              (Path('.tmp-covers/aot.jpg'), Path('anime/top-anime.jpg')),
+              (Path('.tmp-covers/generos.jpg'), Path('anime/generos.jpg')),
+          ]
+          W, H = 1280, 720
+          for src, dst in sources:
+              im = Image.open(src).convert('RGB')
+              bg = ImageOps.fit(im, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+              bg = bg.filter(ImageFilter.GaussianBlur(28))
+              bg = ImageEnhance.Brightness(bg).enhance(0.58)
+              fg = ImageOps.contain(im, (W, H - 24), method=Image.Resampling.LANCZOS)
+              canvas = bg.convert('RGBA')
+              shadow = Image.new('RGBA', (fg.width + 30, fg.height + 30), (0, 0, 0, 0))
+              d = ImageDraw.Draw(shadow)
+              d.rounded_rectangle((15, 15, 15 + fg.width, 15 + fg.height), radius=8, fill=(0, 0, 0, 110))
+              shadow = shadow.filter(ImageFilter.GaussianBlur(10))
+              canvas.alpha_composite(shadow, ((W - shadow.width)//2, (H - shadow.height)//2))
+              canvas.alpha_composite(fg.convert('RGBA'), ((W - fg.width)//2, (H - fg.height)//2))
+              canvas.convert('RGB').save(dst, 'JPEG', quality=88, optimize=True, progressive=True)
+          PY
+
+      - name: Commit covers
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf .tmp-covers
+          rm -f .github/workflows/build-anime-covers.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Add Nuvio anime covers"
+          git push origin HEAD:nuvio-covers-upload
